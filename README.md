@@ -1,55 +1,86 @@
-<p align="center">
-<img src="https://i.imgur.com/PYsbwqj.png" width="450" height="164" align="center">
-</p>
+# garmin-surreal
 
-# garmin-surreal — this fork stores Garmin data in SurrealDB
+**Your Garmin Connect health data, in your own SurrealDB, on a timer.**
+A fork of [arpanghosh8453/garmin-grafana](https://github.com/arpanghosh8453/garmin-grafana) (BSD-3-Clause) that keeps upstream's Garmin fetcher and replaces InfluxDB with **SurrealDB as the only storage backend**. Data only: no Grafana, no InfluxDB, no CSV export.
 
-This is a fork of [arpanghosh8453/garmin-grafana](https://github.com/arpanghosh8453/garmin-grafana) (BSD-3-Clause). It keeps upstream's Garmin fetcher and replaces InfluxDB with **SurrealDB as the only storage backend**. Data only: no Grafana, no InfluxDB, no CSV exporter. Everything below the line after this section is upstream's README; its InfluxDB/Grafana setup, `easy-install.sh`, the k8s files and `Grafana_*` folders are kept only to make upstream rebases painless and are not used here.
+Part of the **SurrealDB workshop** at [Merkurial Studio](https://github.com/Merkurial-Studio): small, careful tools built by a human and an AI working as a pair.
 
-**How data is stored.** Each measurement (`HeartRateIntraday`, `SleepSummary`, `BodyComposition`, `ActivityGPS`, …) is a table. Each point is one record whose ID starts with its UTC time, e.g. `HeartRateIntraday:[d'2026-10-01T06:00:00Z']` or `ActivityLap:[d'…', '1234567890', '3']` (time, then the key tags, then key fields). Records hold every non-empty field at the top level plus `time` (datetime) and `tags` (object). Garmin's raw units are kept (weight is in grams). Writes are upsert-merge, so re-fetching a day updates rows in place and never changes row counts. A day reads as an ID range:
-
-```sql
-SELECT * FROM HeartRateIntraday:[d'2026-10-01T00:00:00Z']..[d'2026-10-02T00:00:00Z'];
+```mermaid
+flowchart LR
+  W[Watch + scale] --> G[Garmin Connect]
+  G -->|every few minutes| F[garmin_fetch.py<br/>upstream fetcher]
+  F -->|4 touch points| S[surreal_store.py<br/>new module]
+  S -->|upsert-merge| D[(SurrealDB<br/>ns health / db garmin)]
+  D --> R[Dashboards, AI tools,<br/>your own queries]
 ```
 
-All SurrealDB code lives in [`src/garmin_grafana/surreal_store.py`](src/garmin_grafana/surreal_store.py); `garmin_fetch.py` only calls it at four places (connect, write, strength-set purge, last-sync lookup).
+## Why we built it
 
-**Environment variables** (same names as [owui-surrealdb-adapter](https://github.com/ArnarValur/owui-surrealdb-adapter)):
+Health data is personal, so we wanted it at home, in the same database family as the rest of our tools, where a local AI can read it later. garmin-grafana already did the hard part (talking to Garmin). We swapped the storage and changed as little else as possible, so upstream fixes still merge cleanly.
+
+## What makes it different
+
+- **Minimal diff.** All SurrealDB code is in [`src/garmin_grafana/surreal_store.py`](src/garmin_grafana/surreal_store.py). `garmin_fetch.py` calls it in four places: connect, write, strength-set purge, last-sync lookup.
+- **Time-first record IDs.** Each measurement is a table; each point's ID starts with its UTC time, so a day is a fast ID range:
+
+  ```sql
+  SELECT * FROM HeartRateIntraday:[d'2026-10-01T00:00:00Z']..[d'2026-10-02T00:00:00Z'];
+  ```
+
+- **Idempotent writes.** Upsert-merge: fetching a day again updates rows in place and never changes row counts.
+- **Keeps everything Garmin sends.** With `raw` in `FETCH_SELECTION`, every response is also stored whole in a `raw_<method>` table. With `extras`, it calls the endpoints upstream never uses (SpO2, Body Battery events, respiration, activity weather, splits, gear, records and more).
+- **No silent gaps.** A failed write never skips a date (retry, then retry every 2 minutes). The sync position is saved in `meta:sync`, so a crash resumes mid-range. Colliding points are logged.
+
+```mermaid
+flowchart LR
+  A[Fetch a day] --> B{Write OK?}
+  B -- yes --> C[Save position<br/>meta:sync] --> A
+  B -- no --> D[Retry ~30 s,<br/>then every 2 min] --> B
+```
+
+## Quick start
+
+1. Follow the numbered steps at the top of [`compose-example.yml`](compose-example.yml).
+2. [`init.surql.example`](init.surql.example) creates the namespace, database and a writer user:
+
+   ```sql
+   DEFINE NAMESPACE IF NOT EXISTS health; USE NS health;
+   DEFINE DATABASE IF NOT EXISTS garmin; USE NS health DB garmin;
+   DEFINE USER garmin_writer ON DATABASE PASSWORD 'choose-one' ROLES EDITOR;
+   ```
+
+3. Log in to Garmin once with `garmin_grafana/garmin_login.py` (hidden password prompt), then start the container.
+
+## Configuration
+
+Same variable names as [owui-surrealdb-adapter](https://github.com/Merkurial-Studio/owui-surrealdb-adapter):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SURREALDB_URI` | `ws://localhost:8000/rpc` | Server URL (`ws://`, `wss://`, `http(s)://`) |
-| `SURREALDB_NS` | `health` | Namespace |
-| `SURREALDB_DB` | `garmin` | Database |
-| `SURREALDB_USER` / `SURREALDB_PASS` | — | A database-level user (tried first), or a root user |
+| `SURREALDB_URI` | `ws://localhost:8000/rpc` | `ws://`, `wss://` or `http(s)://` |
+| `SURREALDB_NS` / `SURREALDB_DB` | `health` / `garmin` | Namespace and database |
+| `SURREALDB_USER` / `SURREALDB_PASS` | none | A database user (tried first) or a root user |
 | `SURREALDB_BATCH_SIZE` | `2000` | Rows per upsert query |
 
-Create the database user once as root:
+All upstream Garmin variables still apply (`GARMINCONNECT_*`, `FETCH_SELECTION`, `USER_TIMEZONE`, `UPDATE_INTERVAL_SECONDS`, `MANUAL_START_DATE` / `MANUAL_END_DATE`, …). See [`.env.example`](.env.example).
 
-```sql
-DEFINE NAMESPACE IF NOT EXISTS health; USE NS health;
-DEFINE DATABASE IF NOT EXISTS garmin; USE NS health DB garmin;
-DEFINE USER garmin_writer ON DATABASE PASSWORD 'choose-one' ROLES EDITOR;
-```
+Tips: leave `solar_intensity` out unless the watch charges by sunlight (otherwise Garmin's error skips the rest of that day). `extras` roughly doubles Garmin calls per day. Several people: one SurrealDB database each.
 
-All of upstream's Garmin variables still apply (`GARMINCONNECT_*`, `FETCH_SELECTION`, `USER_TIMEZONE`, `UPDATE_INTERVAL_SECONDS`, `RATE_LIMIT_CALLS_SECONDS`, `MANUAL_START_DATE`/`MANUAL_END_DATE`, …). See [`.env.example`](.env.example) and [`compose-example.yml`](compose-example.yml). Leave `solar_intensity` out of `FETCH_SELECTION` unless the watch has solar charging: on other watches Garmin's solar endpoint raises an error that skips the rest of that day's fetch.
+## Tests
 
-**Everything Garmin returns (`raw` and `extras` in `FETCH_SELECTION`).** Upstream keeps only some fields of each Garmin response. With `raw`, every response is also stored whole in a `raw_<method>` table, keyed by the call's arguments (`raw_get_sleep_data:['2026-10-22']`, `raw_get_activity_weather:['24816165305']`; calls without arguments are one snapshot per day). Nulls are stored as `NULL`, so no key is lost. With `extras`, each fetched day also calls the endpoints upstream never uses: SpO2, Body Battery events and charge/drain, auto-detected activities, floors, intensity minutes, resting HR, respiration, nutrition; for each activity the full summary, details, weather, splits, HR zones and gear; and once a day the profile, devices and their settings, HR zones, personal records, badges, goals, workouts, training plans and gear. `extras` roughly doubles the Garmin calls per day.
+`uv run pytest`. Database tests need a real SurrealDB 3.x: set `TEST_SURREALDB_URI` to use a running server, or let the tests start a throwaway `surrealdb/surrealdb:v3.2.4` container (Docker). They skip when neither is there.
 
-```sql
-SELECT data.dailySleepDTO.sleepScores FROM raw_get_sleep_data:['2026-10-01']..['2026-11-01'];
-```
+## How this was built
 
-**Differences from upstream's InfluxDB behaviour, all to avoid silent gaps:**
-- A failed database write never skips a date: the connection is retried for ~30 s, then the date is retried every 2 minutes until SurrealDB takes it (upstream logged and moved on).
-- The update loop stores where each fetch range starts (`meta:sync`), so a crash or restart mid-range resumes from there instead of from the newest heart-rate point.
-- Two points that would overwrite each other in one write are logged as `Collision`.
-- Strength sets are only replaced by a complete new snapshot; an activity summary's `END` marker is at least 1 s after its start.
-- Multi-user setups (`TAG_MEASUREMENTS_WITH_USER_EMAIL`) should use one SurrealDB database per user.
+The `conductor/` folder is the pair's shared logbook: current state, session handoffs, the storage track and its decisions. Health data runs in its own SurrealDB instance, apart from other apps, with its own backups ([ADR-0001](conductor/adr/0001-own-surrealdb-on-saturn.md)).
 
-**First run with the bundled SurrealDB:** follow the numbered steps at the top of [`compose-example.yml`](compose-example.yml) (`init.surql.example` creates the database user; `garmin_grafana/garmin_login.py` does the one-time Garmin login with a hidden password prompt).
+## License
+
+BSD-3-Clause, as upstream. Thank you to arpanghosh8453 and the garmin-grafana contributors.
 
 ---
+
+*Everything below is upstream's README. Its InfluxDB/Grafana setup, `easy-install.sh`, the k8s files and the `Grafana_*` folders are kept only to make upstream rebases painless and are not used here.*
 
 # Grafana for Garmin Dashboard
 
