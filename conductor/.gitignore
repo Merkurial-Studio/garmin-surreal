@@ -1,0 +1,5 @@
+
+# Secrets and local convenience files, never committed (Orpheus, ADR 0005)
+docs/keys/
+*.env
+.obsidian/
