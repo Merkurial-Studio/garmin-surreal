@@ -77,7 +77,7 @@ flowchart LR
 
 ```sql
 SELECT time, RunningSeconds, Bursts, LongestBurstSeconds, Steps, Calories FROM DanceRunSession;
-SELECT time, Running, Shake, HeartRate FROM DanceRunSecond:[d'2026-12-31T14:40:00Z']..[d'2026-12-31T15:40:00Z'];
+SELECT time, Running, Shake, HeartRate FROM DanceRunSecond:[d'2027-01-01T12:00:00Z']..[d'2027-01-01T13:00:00Z'];
 ```
 
 `python garmin_grafana/dance_run.py --dry-run <file.fit>` shows a recording without a database. The `dance-run` service in the compose example keeps looking for new ones. A file read twice, from the cable and from Garmin Connect, gives the same rows.
