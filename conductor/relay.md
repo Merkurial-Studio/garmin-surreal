@@ -3,6 +3,13 @@
 > One entry per session, ≤10 lines, plain language. Newest first.
 > Say what happened and what it means for the human — then point, don't retell.
 
+## 2026-12-31 — Dance-Run recordings land in the health database
+
+- **What happened:** The Dance-Run watch app (mermin-wrist) got its own place here: `dance_run.py` reads the FIT files that `garmin-fetch` already keeps and writes one row per dance and one per second. It runs as a separate service, so the Garmin loop was not touched or restarted.
+- **Status:** Live on Saturn. The first real recording is in. A copy that came through the phone has not been seen yet.
+- **Decisions:** none
+- **Next:** compare the phone copy with the cable copy; check the old backfill.
+
 ## 2026-10-23 (late) — Nightly backups for every Saturn SurrealDB
 
 - **What happened:** Added `/srv/saturn-docker/surrealdb-backup/` on Saturn: a nightly systemd timer exports every namespace/database of owui, health and dittodatto over HTTP (no passwords on command lines), and a restore test imports a dump into a throwaway container and compares row counts. First run: 14 databases, ~11 MB gzipped, under 4 s. Restores matched (health only grew from the running backfill).
