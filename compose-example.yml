@@ -32,6 +32,21 @@ services:
       surrealdb:
         condition: service_healthy
 
+  # Optional: running time, bursts and every second of Dance-Run dances (own watch app).
+  # Reads the FIT files garmin-fetch keeps, so KEEP_FIT_FILES and ALWAYS_PROCESS_FIT_FILES must be True.
+  dance-run:
+    image: garmin-surreal:latest
+    container_name: dance-run
+    restart: unless-stopped
+    command: python garmin_grafana/dance_run.py --every 300
+    env_file:
+      - .env
+    volumes:
+      - ./fit-files:/home/appuser/fit_filestore:ro
+    depends_on:
+      surrealdb:
+        condition: service_healthy
+
   surrealdb:
     image: surrealdb/surrealdb:v3.2.4
     container_name: surrealdb

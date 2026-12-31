@@ -66,6 +66,22 @@ All upstream Garmin variables still apply (`GARMINCONNECT_*`, `FETCH_SELECTION`,
 
 Tips: leave `solar_intensity` out unless the watch charges by sunlight (otherwise Garmin's error skips the rest of that day). `extras` roughly doubles Garmin calls per day. Several people: one SurrealDB database each.
 
+## Dance-Run
+
+[Dance-Run](https://github.com/ArnarValur/mermin-wrist/tree/main/apps/dance-run) is our own watch app: it knows when the feet are going. Garmin keeps its extra numbers inside the FIT file but shows them nowhere, so [`dance_run.py`](src/garmin_grafana/dance_run.py) reads the kept files and adds two tables.
+
+```mermaid
+flowchart LR
+  W[Dance-Run on the watch] --> G[Garmin Connect] --> F[garmin-fetch<br/>keeps the FIT file] --> D[dance_run.py] --> S[(DanceRunSession<br/>DanceRunSecond)]
+```
+
+```sql
+SELECT time, RunningSeconds, Bursts, LongestBurstSeconds, Steps, Calories FROM DanceRunSession;
+SELECT time, Running, Shake, HeartRate FROM DanceRunSecond:[d'2026-12-31T14:40:00Z']..[d'2026-12-31T15:40:00Z'];
+```
+
+`python garmin_grafana/dance_run.py --dry-run <file.fit>` shows a recording without a database. The `dance-run` service in the compose example keeps looking for new ones. A file read twice, from the cable and from Garmin Connect, gives the same rows.
+
 ## Tests
 
 `uv run pytest`. Database tests need a real SurrealDB 3.x: set `TEST_SURREALDB_URI` to use a running server, or let the tests start a throwaway `surrealdb/surrealdb:v3.2.4` container (Docker). They skip when neither is there.

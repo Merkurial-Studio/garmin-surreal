@@ -21,6 +21,7 @@ conductor/memory
 fit-files/
 fit_filestore/
 *.fit
+!tests/dance_run_fake.fit
 *.tcx
 init.surql
 
